@@ -118,6 +118,19 @@ fn put_picked(v: &[PathBuf], filter: usize, null: bool) {
     let _ = o.flush();
 }
 
+const HELP: &str = "yami-files [DIR…]                      open folders, a tab each (none: home)
+yami-files --pick open|save|dir        a file dialog for scripts: the picked paths, one per line
+           [--multiple] [--title T] [--accept T] [--name N] [--folder DIR]
+           [--filter 'Name|*.ext;mime/type']… [--null]
+yami-files --unlock /dev/…             unlock an encrypted drive and open it
+yami-files --portal | --portal-reload  the file dialog of every app (D-Bus); move it to a new binary
+yami-files install | uninstall | deps
+yami-files shot [TARGET…] [--lang en] [-o DIR]
+
+keys: ctrl+t tab · ctrl+w close · f3 two panes · f4 terminal · ctrl+h hidden · ctrl+l path · ctrl+f filter
+      f2 rename · delete trash (shift: for good) · ctrl+z undo · f9 sidebar
+settings: ~/.config/yami/files.json, look: ~/.config/yami/style.json and style.files.json";
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(c) = yami_px::install::dispatch(&setup::SPEC, &args[1..]) {
@@ -128,8 +141,8 @@ fn main() {
             println!("yami-files {}", env!("CARGO_PKG_VERSION"));
             return;
         }
-        Some("-h") | Some("--help") => {
-            println!("yami-files [DIR…] | install | uninstall | deps | --unlock /dev/… | --pick open|save|dir [--multiple] [--title T] [--accept T] [--name N] [--folder DIR] [--filter 'Name|*.ext;mime/type']… [--null] | --portal | --portal-reload | shot [TARGET…] [--lang en] [-o DIR]");
+        Some("-h") | Some("--help") | Some("help") => {
+            println!("{HELP}");
             return;
         }
         Some("shot") => std::process::exit(shot::run(&args[2..])),
