@@ -52,8 +52,6 @@ pub struct Geo {
 pub struct Rename {
     pub path: PathBuf,
     pub f: Field,
-    /// ещё ничего не набрано: первая буква заменяет имя без расширения
-    pub fresh: bool,
 }
 
 pub struct View {
@@ -592,6 +590,83 @@ impl Fm {
             Mode::List
         } else {
             Mode::Grid
+        }
+    }
+
+    /// поле ввода за действием мыши; пароли — нет (под точками нечего выделять мышью)
+    pub fn field_of(&mut self, a: &crate::act::Act) -> Option<&mut Field> {
+        use crate::act::Act;
+        match a {
+            Act::PathField => Some(&mut self.path_f),
+            Act::FilterField => Some(&mut self.filter_f),
+            Act::PickName => self.pick.as_mut().map(|p| &mut p.name),
+            Act::RenameField => self.vm().rename.as_mut().map(|r| &mut r.f),
+            Act::DlgField => match self.dlg.as_mut() {
+                Some((Dlg::Name { f, .. } | Dlg::OpenWith { f, .. }, _)) => Some(f),
+                _ => None,
+            },
+            Act::DlgFocus(n) => match self.dlg.as_mut() {
+                Some((Dlg::Server { addr, user, .. }, _)) => match n {
+                    0 => Some(addr),
+                    1 => Some(user),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// поле, в котором сейчас печатают: туда идёт вставка из буфера обмена (тот же порядок, что у клавиш)
+    fn typing_field(&mut self) -> Option<&mut Field> {
+        if self.menu.is_some() {
+            return None;
+        }
+        if self.dlg.is_some() {
+            let (d, _) = self.dlg.as_mut()?;
+            return match d {
+                Dlg::Name { f, .. } | Dlg::OpenWith { f, .. } => Some(f),
+                Dlg::Server { addr, user, pass, field, .. } => Some(match field {
+                    0 => addr,
+                    1 => user,
+                    _ => pass,
+                }),
+                Dlg::Unlock { pass, .. } => Some(pass),
+                _ => None,
+            };
+        }
+        if self.v().rename.is_some() {
+            return self.vm().rename.as_mut().map(|r| &mut r.f);
+        }
+        match self.focus {
+            Focus::Path => return Some(&mut self.path_f),
+            Focus::Filter => return Some(&mut self.filter_f),
+            Focus::Content => {}
+        }
+        self.pick.as_mut().filter(|p| p.name_focus).map(|p| &mut p.name)
+    }
+
+    /// текст из буфера обмена в поле, где печатают (#2): строки — через пробел, как набранное
+    pub fn paste_text(&mut self, s: &str) {
+        let s = s.trim_end_matches(['\n', '\r']).replace(['\n', '\r'], " ");
+        let Some(f) = self.typing_field() else { return };
+        f.insert(&s);
+        // то же, что после набора
+        match self.dlg.as_mut() {
+            Some((Dlg::Name { err, .. } | Dlg::Server { err, .. } | Dlg::Unlock { err, .. }, _)) => err.clear(),
+            Some((Dlg::OpenWith { sel, scroll, .. }, _)) => {
+                *sel = 0;
+                *scroll = 0;
+            }
+            Some(_) => {}
+            None if self.focus == Focus::Filter => self.apply_filter(),
+            None => {}
+        }
+        if let Some(p) = &mut self.pick {
+            p.overwrite = None;
+        }
+        if let Some((Dlg::OpenWith { .. }, _)) = &self.dlg {
+            self.refresh_open_list();
         }
     }
 

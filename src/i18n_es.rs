@@ -172,6 +172,7 @@ const ES: &[(&str, &str)] = &[
     ("paste here", "pegar aquí"),
     ("path", "ruta"),
     ("path copied", "ruta copiada"),
+    ("copied", "copiado"),
     ("permission denied", "permiso denegado"),
     ("permissions", "permisos"),
     ("phones need the gvfs-mtp package (and gvfs-gphoto2 for cameras)", "los teléfonos necesitan el paquete gvfs-mtp (y gvfs-gphoto2 para cámaras)"),

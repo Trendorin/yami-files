@@ -82,6 +82,7 @@ org.freedesktop.impl.portal.FileChooser=yami;gtk;
 | Ctrl+1, Ctrl+2, Ctrl+= and Ctrl+- | grid, list, bigger and smaller icons |
 | F4, F5, F9, F11 | terminal here, reload, sidebar, details |
 | Backspace, Alt+arrows | up, back and forward |
+| In a text field: Shift+arrows, Ctrl+A, the mouse | select (a double click takes a word); Ctrl+C, Ctrl+X, Ctrl+V copy, cut and paste text |
 
 ## Settings
 

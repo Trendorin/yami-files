@@ -52,6 +52,8 @@ pub enum Ev {
     Fm(Msg),
     /// прочитали из буфера обмена / перетаскивания: пути и «вырезано»
     Paste(PathBuf, Vec<PathBuf>, bool),
+    /// текст из буфера обмена для поля ввода (Ctrl+V)
+    PasteText(String),
     Dropped { x: i32, y: i32, dst: PathBuf, paths: Vec<PathBuf>, ours: bool },
 }
 
@@ -94,6 +96,8 @@ pub struct App {
     pub(crate) seat_obj: Option<wl_seat::WlSeat>,
     pub(crate) clip_src: Option<CopyPasteSource>,
     pub(crate) clip_data: (Vec<PathBuf>, bool),
+    /// текст, скопированный из поля ввода (Ctrl+C, Ctrl+X): его отдаёт clip_src вместо файлов
+    pub(crate) clip_text: Option<String>,
     pub(crate) drag_src: Option<DragSource>,
     pub(crate) drag_icon: Option<(wl_surface::WlSurface, SlotPool)>,
     pub(crate) drag_paths: Vec<PathBuf>,
@@ -209,6 +213,7 @@ pub fn run(fm_init: impl FnOnce(Option<calloop::channel::Sender<Msg>>) -> Fm) ->
         seat_obj: None,
         clip_src: None,
         clip_data: (vec![], false),
+        clip_text: None,
         drag_src: None,
         drag_icon: None,
         drag_paths: vec![],
@@ -388,6 +393,10 @@ impl App {
                     }
                 }
             }
+            Ev::PasteText(s) => {
+                self.fm.paste_text(&s);
+                self.dirty = true;
+            }
             Ev::Dropped { x, y, dst, paths, ours } => {
                 if paths.is_empty() {
                     return;
@@ -436,6 +445,56 @@ impl App {
         src.set_selection(dev, self.kb_serial.max(self.serial));
         self.clip_src = Some(src);
         self.clip_data = (paths, cut);
+        self.clip_text = None;
+    }
+
+    /// текст из поля ввода в буфер обмена (#2): свой источник, без wl-copy; без data device — wl-copy
+    pub(crate) fn set_clip_text(&mut self, s: String) {
+        let (Some(ddm), Some(dev)) = (&self.ddm, &self.ddev) else {
+            crate::fm::copy_text(&s);
+            return;
+        };
+        let src = ddm.create_copy_paste_source(&self.qh, ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "TEXT", "STRING"]);
+        src.set_selection(dev, self.kb_serial.max(self.serial));
+        self.clip_src = Some(src);
+        self.clip_data = (vec![], false);
+        self.clip_text = Some(s);
+        // в буфере больше не файлы: метка «вырезано» с них снимается
+        self.fm.clip = None;
+        self.dirty = true;
+    }
+
+    /// текст из буфера обмена в поле ввода (#2): свой — сразу, чужой — через data device (wl-clipboard
+    /// не нужен); без data device — wl-paste
+    pub(crate) fn paste_text(&mut self) {
+        if self.clip_src.is_some() {
+            if let Some(t) = self.clip_text.clone() {
+                self.fm.paste_text(&t);
+                return;
+            }
+            if !self.clip_data.0.is_empty() {
+                let t = self.clip_data.0.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join(" ");
+                self.fm.paste_text(&t);
+                return;
+            }
+        }
+        let Some(dev) = &self.ddev else {
+            if let Some(t) = yami_px::ui::paste() {
+                self.fm.paste_text(&t);
+            }
+            return;
+        };
+        let Some(offer) = dev.data().selection_offer() else { return };
+        let mimes: Vec<String> = offer.with_mime_types(|m| m.to_vec());
+        let Some(mime) = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"].into_iter().find(|m| mimes.iter().any(|x| x == m)) else { return };
+        let Ok(mut pipe) = offer.receive(mime.to_string()) else { return };
+        let tx = self.tx.clone();
+        let _ = self.conn.flush();
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = (&mut pipe).take(64 * 1024).read_to_end(&mut b);
+            let _ = tx.send(Ev::PasteText(String::from_utf8_lossy(&b).into_owned()));
+        });
     }
 
     pub(crate) fn paste(&mut self, dir: PathBuf) {
@@ -623,6 +682,12 @@ impl App {
             return;
         }
         self.fm.key(&k);
+        // Ctrl+C, Ctrl+X, Ctrl+V в поле ввода
+        match crate::keys::take_field_clip() {
+            Some(crate::keys::FieldClip::Copy(s)) => self.set_clip_text(s),
+            Some(crate::keys::FieldClip::Paste) => self.paste_text(),
+            None => {}
+        }
         self.blink = true;
         self.blink_at = Instant::now();
         self.after_input();

@@ -213,25 +213,34 @@ pub(crate) fn grid_item(ui: &mut Ui, fm: &Fm, e: &fsx::Entry, r: R, sel: bool, c
 pub(crate) fn rename_field(ui: &mut Ui, r: R, rn: &crate::fm::Rename) {
     let t = ui.t;
     ui.cv.pxbox(r, &BoxStyle::new(t.code_bg, t.red).shadow(2));
-    let inner = R::new(r.x + 6, r.y, r.w - 12, r.h);
+    let inner = rename_inner(r);
     ui.cv.push_clip(inner);
     let text = &rn.f.text;
     let before: String = text.chars().take(rn.f.cur).collect();
     let bw = ui.f.width(PX, &before);
-    let shift = (bw - (inner.w - 8)).max(0);
+    let shift = rename_shift(ui, inner, &rn.f);
     let y = inner.y + (inner.h - ui.f.line(PX)) / 2;
-    if rn.fresh {
-        // имя без расширения — «выделено»: набор заменит его
-        let stem: String = text.chars().take(rn.f.cur).collect();
-        let sw = ui.f.width(PX, &stem);
-        ui.cv.fill(R::new(inner.x - shift, y - 1, sw, ui.f.line(PX) + 2), t.blood);
+    if let Some((a, b)) = rn.f.sel() {
+        // выделенное (сначала — имя без расширения): набор заменит его
+        let xa = ui.f.width(PX, &text.chars().take(a).collect::<String>());
+        let xb = ui.f.width(PX, &text.chars().take(b).collect::<String>());
+        ui.cv.fill(R::new(inner.x - shift + xa, y - 1, xb - xa, ui.f.line(PX) + 2), t.blood);
     }
     ui.cv.text(ui.f, PX, inner.x - shift, y, text, t.text);
     if ui.blink {
         ui.cv.fill(R::new(inner.x - shift + bw, y, 2, ui.f.line(PX)), t.ember);
     }
     ui.cv.pop_clip();
-    ui.zone(r, Act::Block, Cur::Text);
+    ui.zone(r, Act::RenameField, Cur::Text);
+}
+
+/// поле переименования: внутренняя часть и где в ней начинается текст (мышь ставит курсор по нему)
+pub(crate) fn rename_inner(r: R) -> R {
+    R::new(r.x + 6, r.y, r.w - 12, r.h)
+}
+
+pub(crate) fn rename_shift(ui: &mut Ui, inner: R, f: &crate::ui::Field) -> i32 {
+    f.shift(ui.f, PX, inner.w + 2)
 }
 
 pub(crate) fn list_head(ui: &mut Ui, fm: &Fm, r: R) {

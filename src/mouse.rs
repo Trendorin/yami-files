@@ -97,7 +97,8 @@ impl App {
                         return;
                     }
                 }
-                if p.moved && matches!(p.act, Act::Bar(_) | Act::SZoom | Act::Item(..) | Act::Drag) {
+                // протянули выделение в поле — это не щелчок
+                if p.moved && (matches!(p.act, Act::Bar(_) | Act::SZoom | Act::Item(..) | Act::Drag) || App::is_field(&p.act)) {
                     self.after_input();
                     return;
                 }
@@ -155,6 +156,10 @@ impl App {
     }
 
     pub(crate) fn on_press(&mut self, a: &Act, button: u32, x: f64, y: f64) {
+        if button == 0x110 {
+            let shift = self.mods.shift;
+            self.field_mouse(a, x, FieldMouse::Press(shift));
+        }
         let fm = &mut self.fm;
         // меню открыто: щелчок мимо закрывает
         if fm.menu.is_some() && !matches!(a, Act::MItem(_) | Act::MSub(_) | Act::Block) {
@@ -238,7 +243,7 @@ impl App {
         if let Some(p) = &mut fm.pick {
             p.name_focus = matches!(a, Act::PickName);
         }
-        if fm.v().rename.is_some() && !matches!(a, Act::Block) {
+        if fm.v().rename.is_some() && !matches!(a, Act::Block | Act::RenameField) {
             fm.finish_rename();
         }
         match a {
@@ -277,6 +282,15 @@ impl App {
     }
 
     pub(crate) fn on_drag(&mut self, x: f64, y: f64) {
+        // протяжка в поле ввода: выделение от места щелчка, без порога сдвига
+        if let Some(p) = self.press.as_mut().filter(|p| p.button == 0x110 && App::is_field(&p.act)) {
+            if (x - p.x).abs() > 2.0 {
+                p.moved = true;
+            }
+            let a = p.act.clone();
+            self.field_mouse(&a, x, FieldMouse::Drag);
+            return;
+        }
         let Some(p) = self.press.as_mut() else { return };
         if (x - p.x).abs() + (y - p.y).abs() > 5.0 {
             p.moved = true;
@@ -432,6 +446,14 @@ impl App {
 
     pub(crate) fn on_click(&mut self, a: Act, button: u32, x: f64, y: f64, double: bool) {
         if button != 0x110 {
+            return;
+        }
+        if double && self.field_mouse(&a, x, FieldMouse::Double) {
+            return;
+        }
+        if let Act::DlgCopy(s) = &a {
+            self.set_clip_text(s.clone());
+            self.fm.toast(crate::i18n::tr("скопировано"));
             return;
         }
         let fm = &mut self.fm;
@@ -611,7 +633,7 @@ impl App {
                     fm.dlg_cancel();
                 }
             }
-            Act::Block | Act::Side | Act::PathField | Act::DlgField | Act::SZoom | Act::Bar(_) => {}
+            Act::Block | Act::Side | Act::PathField | Act::DlgField | Act::RenameField | Act::DlgCopy(_) | Act::SZoom | Act::Bar(_) => {}
         }
     }
 
@@ -641,5 +663,49 @@ impl App {
             Act::Crumb(path) => Some((path, None)),
             _ => None,
         }
+    }
+}
+
+/// что мышь делает в поле ввода
+pub(crate) enum FieldMouse {
+    /// щелчок: курсор сюда; с Shift — выделение до сюда
+    Press(bool),
+    /// протяжка с зажатой кнопкой: выделение от места щелчка
+    Drag,
+    /// двойной щелчок: слово
+    Double,
+}
+
+impl App {
+    /// поле ввода этого действия: где начинается его текст и ширина для прокрутки — как его рисуют
+    /// (draw.rs field_text, pane.rs rename_field, yami-px Ui::field в диалогах)
+    fn field_geo(a: &Act, r: R) -> Option<(i32, i32)> {
+        Some(match a {
+            Act::PathField | Act::PickName | Act::DlgField | Act::DlgFocus(_) => (r.x + 10, r.w - 20),
+            Act::FilterField => (r.x + 28, r.w - 54),
+            Act::RenameField => (r.x + 6, r.w - 10),
+            _ => return None,
+        })
+    }
+
+    fn is_field(a: &Act) -> bool {
+        Self::field_geo(a, R::new(0, 0, 0, 0)).is_some()
+    }
+
+    /// мышь в поле ввода (#2): курсор, выделение протяжкой и словом. true — под мышью было поле
+    pub(crate) fn field_mouse(&mut self, a: &Act, x: f64, how: FieldMouse) -> bool {
+        let Some(r) = self.zones.iter().rev().find(|z| &z.act == a).map(|z| z.r) else { return false };
+        let Some((ix, w)) = Self::field_geo(a, r) else { return false };
+        let fonts = &mut self.fonts;
+        let Some(f) = self.fm.field_of(a) else { return false };
+        let x0 = ix - f.shift(fonts, crate::font::PX, w);
+        let ci = f.char_at(fonts, crate::font::PX, x0, x as i32);
+        match how {
+            FieldMouse::Press(shift) => f.place(ci, shift),
+            FieldMouse::Drag => f.place(ci, true),
+            FieldMouse::Double => f.select_word(ci),
+        }
+        self.dirty = true;
+        true
     }
 }

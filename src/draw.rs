@@ -261,7 +261,7 @@ pub(crate) fn field_text(ui: &mut Ui, inner: R, f: &crate::ui::Field, ph: &str, 
     let t = ui.t;
     let before: String = f.text.chars().take(f.cur).collect();
     let bw = ui.f.width(PX, &before);
-    let shift = (bw - (inner.w - 10)).max(0);
+    let shift = f.shift(ui.f, PX, inner.w);
     ui.cv.push_clip(inner);
     if f.text.is_empty() {
         if !focused {
@@ -272,6 +272,14 @@ pub(crate) fn field_text(ui: &mut Ui, inner: R, f: &crate::ui::Field, ph: &str, 
     } else {
         let y = inner.y + (inner.h - ui.f.line(PX)) / 2;
         ui.cv.text(ui.f, PX, inner.x - shift, y, &f.text, t.text);
+        if let Some((a, b)) = f.sel() {
+            // выделенное: подложка и светлые буквы поверх
+            let xa = ui.f.width(PX, &f.text.chars().take(a).collect::<String>());
+            let mid: String = f.text.chars().skip(a).take(b - a).collect();
+            let xb = xa + ui.f.width(PX, &mid);
+            ui.cv.fill(R::new(inner.x - shift + xa - 1, y - 1, xb - xa + 2, ui.f.line(PX) + 2), t.selection);
+            ui.cv.text(ui.f, PX, inner.x - shift + xa, y, &mid, t.text_hi);
+        }
     }
     if focused && ui.blink {
         let lh = ui.f.line(PX);

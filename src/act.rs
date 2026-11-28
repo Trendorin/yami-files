@@ -46,12 +46,16 @@ pub enum Act {
     DlgField,
     DlgApp(usize),
     DlgBit(u32),
+    /// свойства: щелчок по значению копирует его (#2)
+    DlgCopy(String),
     SBool(&'static str),
     SCycle(&'static str),
     SZoom,
     PickOk,
     PickCancel,
     PickName,
+    /// поле переименования на месте: мышь ставит курсор и выделяет
+    RenameField,
     PickFilter,
     JobCancel(u32),
     Toast,

@@ -45,11 +45,44 @@ impl Key {
     }
 }
 
-/// правка однострочного поля; true — клавиша поглощена
+/// Ctrl+C, Ctrl+X, Ctrl+V в поле — просьба к буферу обмена. У edit нет App: просьбу забирает App::key
+/// сразу после клавиши (take_field_clip) и идёт с ней в свой data device
+pub enum FieldClip {
+    Copy(String),
+    Paste,
+}
+
+thread_local! {
+    static FIELD_CLIP: std::cell::RefCell<Option<FieldClip>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn take_field_clip() -> Option<FieldClip> {
+    FIELD_CLIP.with(|c| c.borrow_mut().take())
+}
+
+fn ask_clip(c: FieldClip) {
+    FIELD_CLIP.with(|x| *x.borrow_mut() = Some(c));
+}
+
+/// правка однострочного поля; true — клавиша поглощена. Shift со стрелками, Home и End выделяет,
+/// Ctrl+A — всё, Ctrl+C/X/V — буфер обмена
 pub fn edit(f: &mut Field, k: &Key) -> bool {
+    edit_with(f, k, true)
+}
+
+/// поле пароля: выделять и вставлять можно, скопировать или вырезать из него — нет
+pub fn edit_secret(f: &mut Field, k: &Key) -> bool {
+    edit_with(f, k, false)
+}
+
+fn edit_with(f: &mut Field, k: &Key, copy: bool) -> bool {
     match k.sym {
         Keysym::BackSpace => f.backspace(k.ctrl),
         Keysym::Delete => f.delete(),
+        Keysym::Left if k.shift => f.select_left(),
+        Keysym::Right if k.shift => f.select_right(),
+        Keysym::Home if k.shift => f.select_home(),
+        Keysym::End if k.shift => f.select_end(),
         Keysym::Left => f.left(),
         Keysym::Right => f.right(),
         Keysym::Home => f.home(),
@@ -58,11 +91,19 @@ pub fn edit(f: &mut Field, k: &Key) -> bool {
             if k.ctrl {
                 match k.raw {
                     22 => f.clear(), // ctrl+u
-                    K_V => {
-                        if let Some(t) = crate::ui::paste() {
-                            f.insert(&t);
+                    K_A => f.select_all(),
+                    K_C | K_X if !copy => {}
+                    K_C => {
+                        if let Some(s) = f.selected() {
+                            ask_clip(FieldClip::Copy(s.to_string()));
                         }
                     }
+                    K_X => {
+                        if let Some(s) = f.cut() {
+                            ask_clip(FieldClip::Copy(s));
+                        }
+                    }
+                    K_V => ask_clip(FieldClip::Paste),
                     _ => return false,
                 }
                 return true;
@@ -336,28 +377,12 @@ impl Fm {
     fn rename_key(&mut self, k: &Key) {
         let v = self.vm();
         let Some(r) = v.rename.as_mut() else { return };
+        // имя без расширения выделено с самого начала: набор и стирание заменяют его, как в любом поле
         match k.sym {
             Keysym::Escape => v.rename = None,
             Keysym::Return | Keysym::KP_Enter => self.finish_rename(),
-            Keysym::Left | Keysym::Right | Keysym::Home | Keysym::End => {
-                r.fresh = false;
-                edit(&mut r.f, k);
-            }
-            Keysym::BackSpace | Keysym::Delete if r.fresh => {
-                let tail: String = r.f.text.chars().skip(r.f.cur).collect();
-                r.f.text = tail;
-                r.f.cur = 0;
-                r.fresh = false;
-            }
             _ => {
-                if r.fresh && k.printable().is_some() {
-                    let tail: String = r.f.text.chars().skip(r.f.cur).collect();
-                    r.f.text = tail;
-                    r.f.cur = 0;
-                }
-                if edit(&mut r.f, k) {
-                    r.fresh = false;
-                }
+                edit(&mut r.f, k);
             }
         }
     }
@@ -470,19 +495,19 @@ impl Fm {
                     Keysym::Tab | Keysym::Down => *field = (*field + 1) % 3,
                     Keysym::ISO_Left_Tab | Keysym::Up => *field = (*field + 2) % 3,
                     _ => {
-                        let f = match field {
-                            0 => addr,
-                            1 => user,
-                            _ => pass,
+                        let ok = match field {
+                            0 => edit(addr, k),
+                            1 => edit(user, k),
+                            _ => edit_secret(pass, k),
                         };
-                        if edit(f, k) {
+                        if ok {
                             err.clear();
                         }
                     }
                 }
             }
             Dlg::Unlock { pass, err, busy, .. } => {
-                if !*busy && edit(pass, k) {
+                if !*busy && edit_secret(pass, k) {
                     err.clear();
                 }
             }

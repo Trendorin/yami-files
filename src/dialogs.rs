@@ -74,12 +74,14 @@ pub(crate) fn dialog(ui: &mut Ui, fm: &Fm, d: &Dlg, born: Instant, w: i32, h: i3
             let dh = if question.is_some() { 330 } else { 280 };
             let r = dlg_frame(ui, fm, born, w, h, 480, dh, "net", "подключиться к серверу");
             let lx = r.x + 16;
-            let fx = r.x + 110;
+            let rows: [(&str, &str, &yami_px::ui::Field, bool); 3] = [("адрес", "smb://nas/share", addr, false), ("логин", "необязательно", user, false), ("пароль", "", pass, true)];
+            // подписи шириной в самую длинную на языке интерфейса («mot de passe» длиннее «пароль»)
+            let lw = rows.iter().map(|x| ui.w(PX, x.0)).max().unwrap_or(0).clamp(60, 150);
+            let fx = lx + lw + 14;
             let fw = r.right() - 16 - fx;
             let mut y = r.y + 50;
-            let rows: [(&str, &str, &yami_px::ui::Field, bool); 3] = [("адрес", "smb://nas/share", addr, false), ("логин", "необязательно", user, false), ("пароль", "", pass, true)];
             for (n, (label, ph, f, pw)) in rows.into_iter().enumerate() {
-                ui.text_in(PX, R::new(lx, y, 90, 32), label, t.text_dim);
+                ui.text_in(PX, R::new(lx, y, lw + 4, 32), label, t.text_dim);
                 let fr = R::new(fx, y, fw, 32);
                 ui.field(fr, f, ph, *field as usize == n && !busy, pw, Act::DlgFocus(n as u8));
                 y += 40;
@@ -216,7 +218,9 @@ pub(crate) fn props(ui: &mut Ui, fm: &Fm, born: Instant, w: i32, h: i32, paths: 
     if let Some(e) = &e {
         let sp = if e.dir { crate::places::special_of(&e.path) } else { Special::None };
         picons::draw(&mut ui.cv, &t, mime::kind(e.mime), sp, x, y, 3, picons::Look { dim: false, link: e.link, selected: false });
-        raw(ui, PX, R::new(x + 62, y + 4, r.w - 100, 20), &e.name, t.text);
+        let nr = R::new(x + 62, y + 4, r.w - 100, 20);
+        raw(ui, PX, nr, &e.name, if ui.hover(nr) { t.text_hi } else { t.text });
+        ui.zone(nr, Act::DlgCopy(e.name.clone()), Cur::Pointer);
         ui.cv.text_in(ui.f, PX, R::new(x + 62, y + 26, r.w - 100, 18), &mime::label(e.mime, &e.name), t.text_dim);
         y += 64;
     } else {
@@ -225,9 +229,14 @@ pub(crate) fn props(ui: &mut Ui, fm: &Fm, born: Instant, w: i32, h: i32, paths: 
     }
     ui.cv.fill(R::new(x, y, r.w - 36, 1), t.border);
     y += 10;
+    // значение — щелчком в буфер обмена: путь, размер, владелец (выделить мышью тут нечего)
     let mut kv = |ui: &mut Ui, k: &str, v: &str| {
         ui.text_in(PX, R::new(x, y, 110, 20), k, t.text_faint);
-        raw(ui, PX, R::new(x + 112, y, r.w - 150, 20), v, t.text_dim);
+        let vr = R::new(x + 112, y, r.w - 150, 20);
+        raw(ui, PX, vr, v, if ui.hover(vr) { t.text_hi } else { t.text_dim });
+        // «~/…» в копию идёт полным путём
+        let full = if v.starts_with('~') { crate::paths::expand(v).to_string_lossy().to_string() } else { v.to_string() };
+        ui.zone(vr, Act::DlgCopy(full), Cur::Pointer);
         y += 22;
     };
     let size = match du {

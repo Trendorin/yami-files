@@ -246,6 +246,11 @@ impl DataSourceHandler for App {
     fn accept_mime(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: Option<String>) {}
     fn send_request(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource, mime: String, mut fd: WritePipe) {
         let is_drag = self.drag_src.as_ref().map(|d| d.inner() == source).unwrap_or(false);
+        // текст из поля ввода: он один, в любом из текстовых видов
+        if let (false, Some(t)) = (is_drag, &self.clip_text) {
+            let _ = fd.write_all(t.as_bytes());
+            return;
+        }
         let (paths, cut) = if is_drag { (self.drag_paths.clone(), false) } else { self.clip_data.clone() };
         let uris: Vec<String> = paths.iter().map(|p| crate::icons::file_uri(p)).collect();
         let body = match mime.as_str() {
@@ -264,6 +269,7 @@ impl DataSourceHandler for App {
         } else if self.clip_src.as_ref().map(|c| c.inner() == source).unwrap_or(false) {
             self.clip_src = None;
             self.clip_data = (vec![], false);
+            self.clip_text = None;
             self.fm.clip = None;
             self.dirty = true;
         }

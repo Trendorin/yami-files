@@ -250,6 +250,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("новый файл.txt", "new file.txt"),
     ("архив", "archive"),
     ("путь скопирован", "path copied"),
+    ("скопировано", "copied"),
     ("добавлено в места", "added to places"),
     ("скрытые файлы видны", "hidden files shown"),
     ("скрытые файлы спрятаны", "hidden files hidden"),

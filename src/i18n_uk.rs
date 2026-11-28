@@ -172,6 +172,7 @@ const UK: &[(&str, &str)] = &[
     ("paste here", "вставити сюди"),
     ("path", "шлях"),
     ("path copied", "шлях скопійовано"),
+    ("copied", "скопійовано"),
     ("permission denied", "доступ заборонено"),
     ("permissions", "права"),
     ("phones need the gvfs-mtp package (and gvfs-gphoto2 for cameras)", "телефонам потрібен пакет gvfs-mtp (і gvfs-gphoto2 для камер)"),

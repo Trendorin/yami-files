@@ -270,8 +270,10 @@ impl Fm {
         let Some(e) = v.cur_entry().cloned().or_else(|| v.selected().first().cloned().cloned()) else { return };
         let mut f = Field::default();
         f.set(&e.name);
-        f.cur = fsx::stem_len(&e.name, e.dir);
-        v.rename = Some(Rename { path: e.path.clone(), f, fresh: true });
+        // имя без расширения выделено: первая буква заменяет его, расширение остаётся
+        f.place(0, false);
+        f.place(fsx::stem_len(&e.name, e.dir), true);
+        v.rename = Some(Rename { path: e.path.clone(), f });
     }
 
     pub fn finish_rename(&mut self) {
