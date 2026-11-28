@@ -175,6 +175,7 @@ pub fn run(fm_init: impl FnOnce(Option<calloop::channel::Sender<Msg>>) -> Fm) ->
     let (w, h) = if pick { (980, 620) } else { (fm.cfg.width.max(480), fm.cfg.height.max(320)) };
     let mut icons = Icons::new(&fm.look.icon_theme);
     icons.set_style(fm.look.theme.icon_ramp(), fm.look.icon_pixel, fm.look.icon_tint);
+    crate::picons::reset_system(&fm.look.icon_theme);
     let hidpi = {
         let fm: Option<frac_mgr::WpFractionalScaleManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
         let vpr: Option<wp_viewporter::WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
@@ -296,12 +297,17 @@ impl App {
         // вид поменялся — новые цвета, язык
         if self.fm.look.stale() {
             let font = self.fm.look.font("files").to_string();
+            let iset = std::mem::take(&mut self.fm.look.icon_theme);
             self.fm.look = crate::look::Look::load("files");
             if self.fm.look.font("files") != font {
                 self.fonts = Fonts::with(self.fm.look.font("files"));
             }
             crate::i18n::set(&self.fm.look.lang);
-            crate::picons::reset_system();
+            // другой набор значков (iconTheme): и значки программ, и значки файлов — из него (#1)
+            if self.fm.look.icon_theme != iset {
+                self.icons = Icons::new(&self.fm.look.icon_theme);
+            }
+            crate::picons::reset_system(&self.fm.look.icon_theme);
             self.icons.set_style(self.fm.look.theme.icon_ramp(), self.fm.look.icon_pixel, self.fm.look.icon_tint);
             self.dirty = true;
         }

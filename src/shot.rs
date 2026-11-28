@@ -94,6 +94,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut fonts = Fonts::with(look.font("files"));
     let mut icons = Icons::new(&look.icon_theme);
     icons.set_style(look.theme.icon_ramp(), look.icon_pixel, look.icon_tint);
+    crate::picons::reset_system(&look.icon_theme);
     let mut bad = 0;
     for t in &targets {
         let mut cfg = crate::cfg::Cfg { info: false, ..Default::default() };

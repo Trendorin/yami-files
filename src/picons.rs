@@ -274,8 +274,10 @@ pub fn kind_glyph(k: Kind) -> &'static str {
 }
 
 thread_local! {
-    /// системный набор значков для сглаженных стилей: заводится при первом значке
+    /// набор значков для сглаженных стилей: заводится при первом значке
     static SYSTEM: std::cell::RefCell<Option<yami_px::icons::Icons>> = const { std::cell::RefCell::new(None) };
+    /// какой набор: iconTheme из настроек вида (style.json), пусто — как в системе (GTK, KDE)
+    static THEME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 /// имя значка по спецификации freedesktop
@@ -318,7 +320,7 @@ fn system_name(kind: Kind, sp: Special) -> &'static str {
 fn draw_system(cv: &mut Canvas, kind: Kind, sp: Special, x: i32, y: i32, size: i32, k: f32) -> bool {
     let img = SYSTEM.with(|s| {
         let mut s = s.borrow_mut();
-        let ic = s.get_or_insert_with(|| yami_px::icons::Icons::new(&yami_px::icons::system_theme()));
+        let ic = s.get_or_insert_with(|| THEME.with(|t| yami_px::icons::Icons::new(&t.borrow())));
         ic.get(system_name(kind, sp), size)
     });
     match img {
@@ -330,8 +332,10 @@ fn draw_system(cv: &mut Canvas, kind: Kind, sp: Special, x: i32, y: i32, size: i
     }
 }
 
-/// забыть набор значков: сменилась тема
-pub fn reset_system() {
+/// набор значков файлов: iconTheme из вида (пусто — системный); прежний забывается, новый заводится
+/// при первом значке. При старте и при каждой смене вида — свой набор без перезапуска (#1)
+pub fn reset_system(theme: &str) {
+    THEME.with(|t| *t.borrow_mut() = theme.to_string());
     SYSTEM.with(|s| *s.borrow_mut() = None);
 }
 
