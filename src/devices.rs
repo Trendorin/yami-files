@@ -183,8 +183,16 @@ impl Fm {
         if *busy {
             return;
         }
-        let (uri, secret) = crate::remote::split_secret(&crate::remote::normalize(&addr.text));
+        let (uri, mut secret) = crate::remote::split_secret(&crate::remote::normalize(&addr.text));
+        if secret.is_some() {
+            // убрать пароль из видимого поля адреса
+            addr.wipe();
+            addr.set(&uri);
+        }
         if uri.is_empty() {
+            if let Some(s) = secret.as_mut() {
+                crate::ui::wipe(s);
+            }
             *err = crate::i18n::tr("введи адрес: smb://, sftp://, ftp://, davs://, nfs://").to_string();
             return;
         }
@@ -193,7 +201,14 @@ impl Fm {
             Some((d, n)) => (d.to_string(), n.to_string()),
             None => (String::new(), user.text.trim().to_string()),
         };
-        let pass = if pass.text.is_empty() { secret.unwrap_or_default() } else { pass.text.clone() };
+        let pass = if pass.text.is_empty() {
+            secret.take().unwrap_or_default()
+        } else {
+            if let Some(s) = secret.as_mut() {
+                crate::ui::wipe(s);
+            }
+            pass.text.clone()
+        };
         let auth = crate::remote::Auth { user: name, domain, pass, accept: question.is_some() };
         *busy = true;
         err.clear();
@@ -309,7 +324,7 @@ fn sig() -> u64 {
 }
 
 /// поле /proc/self/mounts: пробел, таб, перевод строки и «\» ядро пишет как \040 \011 \012 \134
-fn unoctal(s: &str) -> PathBuf {
+pub(crate) fn unoctal(s: &str) -> PathBuf {
     use std::os::unix::ffi::OsStringExt;
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());

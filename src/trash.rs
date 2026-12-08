@@ -63,7 +63,7 @@ fn trash_dirs() -> Vec<(PathBuf, Option<PathBuf>)> {
             if !local_fs(fs) {
                 continue;
             }
-            let mp = PathBuf::from(mp.replace("\\040", " "));
+            let mp = crate::devices::unoctal(mp);
             let t = mp.join(format!(".Trash-{}", uid()));
             // только настоящая: корзину из ссылок (real_trash) не показываем и не чистим
             if real_trash(&t) && !v.iter().any(|(x, _)| *x == t) {

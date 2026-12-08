@@ -143,9 +143,14 @@ fn size_of(p: &Path) -> u64 {
 fn copy_file(c: &mut Ctx, src: &Path, dst: &Path) -> std::io::Result<()> {
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
     let mut a = std::fs::File::open(src)?;
     let meta = a.metadata()?;
-    let mut b = std::fs::File::create(dst)?;
+    // при слиянии папок не идти по чужой ссылке в месте назначения: убрать саму ссылку и создать файл
+    if std::fs::symlink_metadata(dst).is_ok_and(|m| m.file_type().is_symlink()) {
+        std::fs::remove_file(dst)?;
+    }
+    let mut b = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(libc::O_NOFOLLOW).open(dst)?;
     let name = src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     // копирует ядро (copy_file_range): на btrfs и xfs внутри одного диска это reflink — мгновенно
     // и без лишнего места, между дисками — без прохода данных через память программы. Кусками:
@@ -254,7 +259,9 @@ fn run(job: Job, send: &dyn Fn(Ev)) {
                 if c.stopped() {
                     break;
                 }
-                if job.dst.starts_with(s) && s.is_dir() {
+                let s_real = std::fs::canonicalize(s).unwrap_or_else(|_| s.clone());
+                let dst_real = std::fs::canonicalize(&job.dst).unwrap_or_else(|_| job.dst.clone());
+                if dst_real.starts_with(&s_real) && std::fs::symlink_metadata(s).is_ok_and(|m| m.is_dir()) {
                     c.errors.push(crate::tf!("{}: нельзя положить папку в саму себя", "{}: cannot put a folder inside itself", "{}: não é possível colocar uma pasta dentro dela mesma", s.display()));
                     continue;
                 }
@@ -357,11 +364,11 @@ fn run(job: Job, send: &dyn Fn(Ev)) {
                     continue;
                 }
                 c.tick(&name, true);
-                let ok = std::process::Command::new("bsdtar").arg("-xf").arg(s).arg("-C").arg(&d).status().map(|st| st.success()).unwrap_or(false);
+                let ok = std::process::Command::new("bsdtar").args(["--no-same-owner", "--no-same-permissions", "-xf"]).arg(s).arg("-C").arg(&d).status().map(|st| st.success()).unwrap_or(false);
                 if ok {
-                    // единственная папка внутри — поднять на уровень вверх
+                    // единственная настоящая папка внутри (не ссылка) — поднять на уровень вверх
                     let inner: Vec<PathBuf> = std::fs::read_dir(&d).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-                    if inner.len() == 1 && inner[0].is_dir() {
+                    if inner.len() == 1 && std::fs::symlink_metadata(&inner[0]).is_ok_and(|m| m.is_dir()) {
                         let up = crate::fsx::free_name(&job.dst, &inner[0].file_name().unwrap().to_string_lossy());
                         if std::fs::rename(&inner[0], &up).is_ok() {
                             let _ = std::fs::remove_dir(&d);

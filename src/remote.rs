@@ -204,10 +204,8 @@ pub fn kernel_net() -> Vec<Dev> {
         if !matches!(fs, "cifs" | "smb3" | "nfs" | "nfs4" | "fuse.sshfs" | "fuse.rclone" | "9p" | "davfs" | "fuse.davfs2") {
             continue;
         }
-        // /proc/mounts кодирует пробел как \040
-        let unesc = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
-        let mp = PathBuf::from(unesc(f[1]));
-        let src = unesc(f[0]);
+        let mp = crate::devices::unoctal(f[1]);
+        let src = crate::devices::unoctal(f[0]).to_string_lossy().into_owned();
         let name = mp.file_name().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| src.clone());
         out.push(Dev { dev: src, label: name, mount: Some(mp), removable: true, fstype: fs.to_string(), kind: DevKind::Net, ..Default::default() });
     }
@@ -236,32 +234,44 @@ pub fn mount(uri: &str, auth: &Auth) -> Mounted {
     };
     let (Some(mut out), Some(mut inp)) = (ch.stdout.take(), ch.stdin.take()) else { return Mounted::Err("gio".into()) };
     let mut err = ch.stderr.take();
-    // сторож: подключение не дольше 40 с (телефон ждёт разблокировки)
-    let pid = ch.id() as i32;
-    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    {
-        let done = done.clone();
-        std::thread::spawn(move || {
-            let t = Instant::now();
-            while t.elapsed() < Duration::from_secs(40) {
-                std::thread::sleep(Duration::from_millis(200));
-                if done.load(std::sync::atomic::Ordering::Relaxed) {
-                    return;
-                }
-            }
-            unsafe { libc::kill(pid, libc::SIGTERM) };
-        });
-    }
+    // сторож через poll на stdout: подключение не дольше 40 с (без гонки PID с kill из другой нити)
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let out_fd = std::os::fd::AsRawFd::as_raw_fd(&out);
     let mut buf = String::new();
     let mut asked_pass = 0;
     let mut result: Option<Mounted> = None;
     let mut b = [0u8; 512];
     loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            let _ = ch.kill();
+            break;
+        }
+        let mut p = libc::pollfd { fd: out_fd, events: libc::POLLIN, revents: 0 };
+        // SAFETY: один pollfd на стеке
+        let pr = unsafe { libc::poll(&mut p, 1, left.as_millis().min(40_000) as libc::c_int) };
+        if pr < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            break;
+        }
+        if pr == 0 {
+            let _ = ch.kill();
+            break;
+        }
         let n = match out.read(&mut b) {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
         buf.push_str(&String::from_utf8_lossy(&b[..n]));
+        if buf.len() > 64 << 10 {
+            let mut cut = buf.len() - 4096;
+            while cut < buf.len() && !buf.is_char_boundary(cut) {
+                cut += 1;
+            }
+            buf.drain(..cut);
+        }
         // подсказка — последняя строка, кончается на «: »
         let Some(line) = buf.rsplit('\n').next().filter(|l| l.ends_with(": ")).map(|l| l.to_string()) else { continue };
         let label = line.split([' ', ':']).next().unwrap_or("");
@@ -296,6 +306,8 @@ pub fn mount(uri: &str, auth: &Auth) -> Mounted {
         };
         match answer {
             Some(mut a) => {
+                // перевод строки внутри поля подменил бы ответ на следующий вопрос (например Choice)
+                a.retain(|c| c != '\r' && c != '\n');
                 a.push('\n');
                 let _ = inp.write_all(a.as_bytes());
                 let _ = inp.flush();
@@ -313,7 +325,6 @@ pub fn mount(uri: &str, auth: &Auth) -> Mounted {
     }
     drop(inp);
     let st = ch.wait();
-    done.store(true, std::sync::atomic::Ordering::Relaxed);
     if let Some(r) = result {
         return r;
     }
