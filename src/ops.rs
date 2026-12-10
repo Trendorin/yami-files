@@ -107,8 +107,13 @@ impl Ctx<'_> {
                 if same(src, &dst) {
                     return None;
                 }
-                let m = std::fs::symlink_metadata(&dst);
-                let gone = if m.map(|m| m.is_dir()).unwrap_or(false) && !src.is_dir() { std::fs::remove_dir_all(&dst) } else if src.is_dir() && dst.is_dir() { Ok(()) } else { std::fs::remove_file(&dst) };
+                let gone = match (real_dir(src), real_dir(&dst)) {
+                    (true, true) => Ok(()),
+                    (false, true) => std::fs::remove_dir_all(&dst),
+                    // rename и copy_file заменяют обычный файл атомарно.
+                    (false, false) if std::fs::symlink_metadata(src).is_ok_and(|m| m.is_file()) => Ok(()),
+                    (_, false) => std::fs::remove_file(&dst),
+                };
                 if let Err(e) = gone {
                     self.err(&dst, &e);
                     return None;
@@ -126,6 +131,10 @@ fn same(a: &Path, b: &Path) -> bool {
     }
 }
 
+fn real_dir(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
+}
+
 fn size_of(p: &Path) -> u64 {
     let Ok(m) = std::fs::symlink_metadata(p) else { return 0 };
     if !m.is_dir() {
@@ -141,17 +150,47 @@ fn size_of(p: &Path) -> u64 {
 }
 
 fn copy_file(c: &mut Ctx, src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::atomic::AtomicU64;
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let mut from = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(src)?;
+    let meta = from.metadata()?;
+    if !meta.is_file() {
+        return Err(Error::from(ErrorKind::Unsupported));
+    }
+    let name = src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let pid = std::process::id();
+    // Временный сосед сохраняет старый файл при ошибке и не меняет содержимое его жёстких ссылок.
+    for _ in 0..32 {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let temp = dst.with_file_name(format!(".yami-files-{pid}-{seq}.tmp"));
+        let mut to = match std::fs::File::create_new(&temp) {
+            Ok(f) => f,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let result = copy_contents(c, &mut from, &mut to, &name).and_then(|()| {
+            if c.stopped() {
+                return Ok(());
+            }
+            let _ = to.set_permissions(meta.permissions());
+            if let Ok(t) = meta.modified() {
+                let _ = to.set_modified(t);
+            }
+            std::fs::rename(&temp, dst)
+        });
+        if result.is_err() || c.stopped() {
+            let _ = std::fs::remove_file(&temp);
+        }
+        return result;
+    }
+    Err(Error::from(ErrorKind::AlreadyExists))
+}
+
+fn copy_contents(c: &mut Ctx, a: &mut std::fs::File, b: &mut std::fs::File, name: &str) -> std::io::Result<()> {
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut a = std::fs::File::open(src)?;
-    let meta = a.metadata()?;
-    // при слиянии папок не идти по чужой ссылке в месте назначения: убрать саму ссылку и создать файл
-    if std::fs::symlink_metadata(dst).is_ok_and(|m| m.file_type().is_symlink()) {
-        std::fs::remove_file(dst)?;
-    }
-    let mut b = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(libc::O_NOFOLLOW).open(dst)?;
-    let name = src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     // копирует ядро (copy_file_range): на btrfs и xfs внутри одного диска это reflink — мгновенно
     // и без лишнего места, между дисками — без прохода данных через память программы. Кусками:
     // прогресс и отмена. Не умеет (FUSE — телефоны и gvfs, старое ядро между ФС, «файлы» /proc
@@ -161,8 +200,6 @@ fn copy_file(c: &mut Ctx, src: &Path, dst: &Path) -> std::io::Result<()> {
     let mut buf: Option<Vec<u8>> = None;
     loop {
         if c.stopped() {
-            drop(b);
-            let _ = std::fs::remove_file(dst);
             return Ok(());
         }
         let n = if kernel {
@@ -195,55 +232,54 @@ fn copy_file(c: &mut Ctx, src: &Path, dst: &Path) -> std::io::Result<()> {
         }
         copied += n as u64;
         c.done += n as u64;
-        c.tick(&name, false);
-    }
-    let _ = b.set_permissions(meta.permissions());
-    if let Ok(t) = meta.modified() {
-        let _ = b.set_modified(t);
+        c.tick(name, false);
     }
     Ok(())
 }
 
 fn copy_tree(c: &mut Ctx, src: &Path, dst: &Path) {
-    if c.stopped() {
-        return;
+    if let Err(e) = copy_entry(c, src, dst) {
+        c.err(src, &e);
     }
-    let Ok(m) = std::fs::symlink_metadata(src) else { return };
+}
+
+fn copy_entry(c: &mut Ctx, src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    if c.stopped() {
+        return Ok(());
+    }
+    let m = std::fs::symlink_metadata(src)?;
     if m.file_type().is_symlink() {
-        if let Ok(t) = std::fs::read_link(src) {
-            if let Err(e) = std::os::unix::fs::symlink(t, dst) {
-                c.err(src, &e);
-            }
-        }
+        std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)
     } else if m.is_dir() {
-        if let Err(e) = std::fs::create_dir(dst) {
-            if e.kind() != std::io::ErrorKind::AlreadyExists {
-                c.err(src, &e);
-                return;
-            }
+        match std::fs::create_dir(dst) {
+            Ok(()) => {},
+            // При слиянии запись возможна только в настоящий каталог назначения.
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && real_dir(dst) => {},
+            Err(e) => return Err(e),
         }
-        if let Ok(rd) = std::fs::read_dir(src) {
-            for e in rd.flatten() {
-                copy_tree(c, &e.path(), &dst.join(e.file_name()));
-            }
+        for entry in std::fs::read_dir(src)? {
+            let entry = entry?;
+            copy_tree(c, &entry.path(), &dst.join(entry.file_name()));
         }
         let _ = std::fs::set_permissions(dst, m.permissions());
-    } else if !m.is_file() {
+        Ok(())
+    } else if m.is_file() {
+        copy_file(c, src, dst)
+    } else if m.file_type().is_fifo() {
         // канал (FIFO) — новый такой же, а не чтение из него (оно ждало бы писателя вечно, и отмена
-        // не помогла бы); устройство или сокет не копируются — их содержимое не файл
-        use std::os::unix::fs::{FileTypeExt, PermissionsExt};
-        if m.file_type().is_fifo() {
-            use std::os::unix::ffi::OsStrExt;
-            // SAFETY: mkfifo с путём, оканчивающимся нулём (CString)
-            let made = std::ffi::CString::new(dst.as_os_str().as_bytes()).is_ok_and(|p| unsafe { libc::mkfifo(p.as_ptr(), m.permissions().mode() & 0o7777) } == 0);
-            if !made {
-                c.err(src, &std::io::Error::last_os_error());
-            }
-        } else {
-            c.err(src, &std::io::Error::from(std::io::ErrorKind::Unsupported));
+        // не помогла бы)
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(dst.as_os_str().as_bytes())?;
+        // SAFETY: mkfifo с путём, оканчивающимся нулём (CString)
+        if unsafe { libc::mkfifo(path.as_ptr(), m.permissions().mode() & 0o7777) } != 0 {
+            return Err(Error::last_os_error());
         }
-    } else if let Err(e) = copy_file(c, src, dst) {
-        c.err(src, &e);
+        Ok(())
+    } else {
+        // Устройство или сокет — не файл.
+        Err(Error::from(ErrorKind::Unsupported))
     }
 }
 
@@ -261,7 +297,7 @@ fn run(job: Job, send: &dyn Fn(Ev)) {
                 }
                 let s_real = std::fs::canonicalize(s).unwrap_or_else(|_| s.clone());
                 let dst_real = std::fs::canonicalize(&job.dst).unwrap_or_else(|_| job.dst.clone());
-                if dst_real.starts_with(&s_real) && std::fs::symlink_metadata(s).is_ok_and(|m| m.is_dir()) {
+                if dst_real.starts_with(&s_real) && real_dir(s) {
                     c.errors.push(crate::tf!("{}: нельзя положить папку в саму себя", "{}: cannot put a folder inside itself", "{}: não é possível colocar uma pasta dentro dela mesma", s.display()));
                     continue;
                 }
@@ -269,6 +305,7 @@ fn run(job: Job, send: &dyn Fn(Ev)) {
                     continue;
                 }
                 let Some(d) = c.target(s, &job.dst) else { continue };
+                let merge = real_dir(s) && real_dir(&d);
                 if job.kind == Kind::Move {
                     match std::fs::rename(s, &d) {
                         Ok(()) => {
@@ -277,6 +314,7 @@ fn run(job: Job, send: &dyn Fn(Ev)) {
                             continue;
                         }
                         Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
+                        Err(e) if merge && matches!(e.raw_os_error(), Some(libc::ENOTEMPTY | libc::EEXIST)) => {}
                         Err(e) => {
                             c.err(s, &e);
                             continue;
@@ -284,7 +322,7 @@ fn run(job: Job, send: &dyn Fn(Ev)) {
                     }
                 }
                 let before = c.errors.len();
-                if s.is_dir() && !s.is_symlink() && std::fs::symlink_metadata(&d).is_ok_and(|m| m.is_dir()) {
+                if merge {
                     merged.push(d.clone());
                 }
                 copy_tree(&mut c, s, &d);
@@ -359,7 +397,7 @@ fn run(job: Job, send: &dyn Fn(Ev)) {
                 let name = s.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
                 let stem: String = name.chars().take(crate::fsx::stem_len(&name, false)).collect();
                 let d = crate::fsx::free_name(&job.dst, &stem);
-                if let Err(e) = std::fs::create_dir_all(&d) {
+                if let Err(e) = std::fs::create_dir(&d) {
                     c.err(s, &e);
                     continue;
                 }
@@ -410,6 +448,45 @@ mod tests {
 
     fn ctx<'a>(send: &'a dyn Fn(Ev)) -> Ctx<'a> {
         Ctx { id: 0, send, done: 0, total: 0, last: Instant::now(), stop: Arc::new(AtomicBool::new(false)), all: None, errors: vec![] }
+    }
+
+    #[test]
+    fn moves_into_existing_directory() {
+        let dir = yami_px::paths::private_tmp("ops-merge-test").unwrap();
+        let src = dir.join("from/folder");
+        let dst = dir.join("to");
+        let merged = dst.join("folder");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&merged).unwrap();
+        std::fs::write(src.join("new"), "new contents").unwrap();
+        std::fs::write(merged.join("existing"), "existing contents").unwrap();
+        run(Job { id: 0, kind: Kind::Move, srcs: vec![src.clone()], dst, name: String::new(), stop: Arc::new(AtomicBool::new(false)) }, &|e| {
+            match e {
+                Ev::Conflict { reply, .. } => reply.send((Resolve::Replace, false)).unwrap(),
+                Ev::Done { errors, .. } => assert!(errors.is_empty(), "{errors:?}"),
+                _ => {}
+            }
+        });
+        assert!(!src.exists());
+        assert_eq!(std::fs::read_to_string(merged.join("new")).unwrap(), "new contents");
+        assert_eq!(std::fs::read_to_string(merged.join("existing")).unwrap(), "existing contents");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cancel_keeps_existing_destination() {
+        let dir = yami_px::paths::private_tmp("ops-cancel-test").unwrap();
+        let src = dir.join("source");
+        let dst = dir.join("destination");
+        std::fs::write(&src, "new contents").unwrap();
+        std::fs::write(&dst, "existing contents").unwrap();
+        let send = |_: Ev| {};
+        let mut c = ctx(&send);
+        c.stop.store(true, Ordering::Relaxed);
+        copy_file(&mut c, &src, &dst).unwrap();
+        assert_eq!(std::fs::read_to_string(dst).unwrap(), "existing contents");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
