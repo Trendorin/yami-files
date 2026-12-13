@@ -11,7 +11,7 @@ name = "yami-files"
 path = "src/main.rs"
 
 [dependencies]
-yami-px = { git = "https://github.com/Trendorin/yami", tag = "px-v3.0.0", features = ["tiny5"] }
+yami-px = { git = "https://github.com/Trendorin/yami", tag = "px-v3.0.1", features = ["tiny5"] }
 smithay-client-toolkit = "0.20"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
