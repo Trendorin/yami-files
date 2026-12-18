@@ -104,6 +104,7 @@ pub struct App {
     pub(crate) pointer: Option<wl_pointer::WlPointer>,
     pub(crate) keyboard: Option<wl_keyboard::WlKeyboard>,
     pub(crate) mods: Modifiers,
+    pub(crate) layouts: crate::keys::Layouts,
     pub(crate) ptr: Option<(f64, f64)>,
     pub(crate) press: Option<Press>,
     pub(crate) last_click: Option<(Act, Instant)>,
@@ -220,6 +221,7 @@ pub fn run(fm_init: impl FnOnce(Option<calloop::channel::Sender<Msg>>) -> Fm) ->
         pointer: None,
         keyboard: None,
         mods: Modifiers::default(),
+        layouts: crate::keys::Layouts::default(),
         ptr: None,
         press: None,
         last_click: None,
@@ -672,7 +674,7 @@ impl App {
     }
 
     pub(crate) fn key(&mut self, e: &KeyEvent) {
-        let k = Key { sym: e.keysym, raw: e.raw_code, utf8: e.utf8.clone(), ctrl: self.mods.ctrl, shift: self.mods.shift, alt: self.mods.alt };
+        let k = Key { sym: e.keysym, ch: self.layouts.chord(e.raw_code), utf8: e.utf8.clone(), ctrl: self.mods.ctrl, shift: self.mods.shift, alt: self.mods.alt };
         // меню по клавише Menu / shift+F10
         if (e.keysym == Keysym::Menu || e.keysym == Keysym::F10 && self.mods.shift) && self.fm.menu.is_none() {
             let items = crate::menus::for_items(&mut self.fm);
