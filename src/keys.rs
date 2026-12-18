@@ -37,6 +37,22 @@ pub const K_MINUS: u32 = 12;
 pub const K_COMMA: u32 = 51;
 
 impl Key {
+    /// код клавиши для сочетаний: на латинских раскладках (AZERTY, QWERTZ, Dvorak, Colemak…)
+    /// берём букву/знак по keysym, а на нелатинских (кириллица…) — физический evdev-код (#3)
+    fn code(&self) -> u32 {
+        if let Some(ch) = self.sym.key_char() {
+            if ch.is_ascii() {
+                return match ch.to_ascii_lowercase() {
+                    'a' => K_A, 'c' => K_C, 'f' => K_F, 'h' => K_H, 'i' => K_I, 'l' => K_L, 'n' => K_N,
+                    'q' => K_Q, 't' => K_T, 'u' => 22, 'v' => K_V, 'w' => K_W, 'x' => K_X, 'z' => K_Z,
+                    '1' => K_1, '2' => K_2, '=' | '+' => K_EQ, '-' => K_MINUS, ',' => K_COMMA,
+                    _ => self.raw,
+                };
+            }
+        }
+        self.raw
+    }
+
     fn printable(&self) -> Option<&str> {
         match &self.utf8 {
             Some(s) if !s.is_empty() && !s.chars().any(|c| c.is_control()) && !self.ctrl && !self.alt => Some(s),
@@ -89,7 +105,7 @@ fn edit_with(f: &mut Field, k: &Key, copy: bool) -> bool {
         Keysym::End => f.end(),
         _ => {
             if k.ctrl {
-                match k.raw {
+                match k.code() {
                     22 => f.clear(), // ctrl+u
                     K_A => f.select_all(),
                     K_C | K_X if !copy => {}
@@ -321,7 +337,7 @@ impl Fm {
             Keysym::Delete if s => self.run(Cmd::Delete),
             Keysym::Delete => self.run(Cmd::Trash),
             Keysym::Menu => self.fx.push(Fx::Title(String::new())),
-            _ if c => match k.raw {
+            _ if c => match k.code() {
                 K_C if a => self.run(Cmd::CopyPath),
                 K_C => self.run(Cmd::Copy),
                 K_X => self.run(Cmd::Cut),
