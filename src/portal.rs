@@ -88,11 +88,12 @@ fn opt_filter(o: &HashMap<String, OwnedValue>, k: &str) -> Option<Filter> {
 /// программе из песочницы право писать по путям, которые вернул диалог: «../../.bashrc» или
 /// «/home/…» в имени дали бы ей запись мимо выбранной папки
 fn safe_name(n: &str) -> String {
-    let n = n.rsplit('/').next().unwrap_or("").trim_matches(char::from(0)).trim();
-    if n.is_empty() || n == "." || n == ".." {
+    let clean: String = n.rsplit('/').next().unwrap_or("").chars().filter(|c| !c.is_control()).take(255).collect();
+    let trimmed = clean.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
         return String::new();
     }
-    n.chars().filter(|c| !c.is_control()).take(255).collect()
+    trimmed.to_string()
 }
 
 fn filter_arg(f: &Filter) -> String {

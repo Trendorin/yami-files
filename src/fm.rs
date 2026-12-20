@@ -897,16 +897,33 @@ pub fn refilter(v: &mut View, cfg: &Cfg, pick: Option<&Vec<Pat>>) {
 }
 
 pub(crate) fn glob_match(pat: &str, s: &str) -> bool {
+    if pat.len() > 512 {
+        return false;
+    }
     let (p, s): (Vec<char>, Vec<char>) = (pat.to_lowercase().chars().collect(), s.to_lowercase().chars().collect());
-    pub(crate) fn m(p: &[char], s: &[char]) -> bool {
-        match p.first() {
-            None => s.is_empty(),
-            Some('*') => (0..=s.len()).any(|i| m(&p[1..], &s[i..])),
-            Some('?') => !s.is_empty() && m(&p[1..], &s[1..]),
-            Some(c) => s.first() == Some(c) && m(&p[1..], &s[1..]),
+    // итеративный двухуказательный glob за O(p·s): без экспоненты и переполнения стека на «*a*a*a…»
+    let (mut pi, mut si) = (0usize, 0usize);
+    let (mut star, mut match_si) = (None::<usize>, 0usize);
+    while si < s.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == s[si]) {
+            pi += 1;
+            si += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            pi += 1;
+            match_si = si;
+        } else if let Some(sp) = star {
+            pi = sp + 1;
+            match_si += 1;
+            si = match_si;
+        } else {
+            return false;
         }
     }
-    m(&p, &s)
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 pub fn matches(e: &Entry, pats: &[Pat]) -> bool {

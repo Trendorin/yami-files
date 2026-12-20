@@ -14,7 +14,10 @@ use yami_px::trash::{real_trash, uid};
 /// в домашнюю папку (в автозапуск, например)
 fn orig_of(top: Option<&Path>, v: &str) -> Option<PathBuf> {
     let p = dec(v);
-    let Some(top) = top else { return Some(p) };
+    let Some(top) = top else {
+        // даже в домашней корзине отклоняем «..» в .trashinfo
+        return (p.is_absolute() && !p.components().any(|c| matches!(c, std::path::Component::ParentDir))).then_some(p);
+    };
     let rel = if v.starts_with('/') { p.strip_prefix(top).ok()?.to_path_buf() } else { p.strip_prefix("/").unwrap_or(&p).to_path_buf() };
     (rel.components().next().is_some() && rel.components().all(|c| matches!(c, std::path::Component::Normal(_)))).then(|| top.join(rel))
 }
@@ -28,9 +31,11 @@ fn parse_stamp(s: &str) -> i64 {
     if n.len() < 6 {
         return 0;
     }
+    let Some(year) = n[0].checked_sub(1900) else { return 0 };
+    let Some(mon) = n[1].checked_sub(1) else { return 0 };
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    tm.tm_year = n[0] - 1900;
-    tm.tm_mon = n[1] - 1;
+    tm.tm_year = year;
+    tm.tm_mon = mon;
     tm.tm_mday = n[2];
     tm.tm_hour = n[3];
     tm.tm_min = n[4];
