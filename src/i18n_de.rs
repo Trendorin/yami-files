@@ -263,4 +263,6 @@ const DE: &[(&str, &str)] = &[
     ("“{}” already exists", "„{}“ existiert bereits"),
     ("“{}” exists — press again to replace", "„{}“ existiert — noch mal drücken zum Ersetzen"),
     ("“{}” now opens with {}", "„{}“ öffnet jetzt mit {}"),
+    ("not moved back: {}: something with the same name is there again", "nicht zurückverschoben: {}: dort gibt es wieder etwas mit diesem Namen"),
+    ("the name was not put back: a file with the old name is there again", "der Name wurde nicht zurückgesetzt: es gibt wieder eine Datei mit dem alten Namen"),
 ];

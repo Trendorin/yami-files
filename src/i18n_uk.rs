@@ -263,4 +263,6 @@ const UK: &[(&str, &str)] = &[
     ("“{}” already exists", "«{}» уже існує"),
     ("“{}” exists — press again to replace", "«{}» існує — натисни ще раз, щоб замінити"),
     ("“{}” now opens with {}", "«{}» тепер відкривається в {}"),
+    ("not moved back: {}: something with the same name is there again", "не повернуто: {}: там знову є щось із такою назвою"),
+    ("the name was not put back: a file with the old name is there again", "назву не повернуто: там знову є файл зі старою назвою"),
 ];
