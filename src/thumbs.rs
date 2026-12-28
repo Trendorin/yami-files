@@ -1,5 +1,5 @@
-// Миниатюры в отдельной нити: картинки (png, jpeg) — сами, видео — через ffmpegthumbnailer,
-// если он есть. Готовое кладётся в ~/.cache/yami/thumbs, чтобы второй раз не декодировать.
+// Миниатюры в отдельной нити: картинки (png, jpeg, webp, gif) — сами, видео и прочие
+// картинки (avif, jxl, heif, bmp, tiff) — через ffmpegthumbnailer, если он есть. Готовое кладётся в ~/.cache/yami/thumbs, чтобы второй раз не декодировать.
 // Очередь — «последний пришёл, первый ушёл»: сначала то, что сейчас на экране.
 
 use crate::gfx::Img;
@@ -10,6 +10,7 @@ pub struct Req {
     pub path: PathBuf,
     pub mtime: i64,
     pub size: i32,
+    /// рисует ffmpegthumbnailer: видео и картинки, которые сами не читаем
     pub video: bool,
 }
 

@@ -143,11 +143,14 @@ pub(crate) fn thumb_of(fm: &Fm, e: &fsx::Entry, size: i32) -> Option<std::rc::Rc
         return None;
     }
     let k = mime::kind(e.mime);
-    let video = k == Kind::Video;
-    if !(k == Kind::Image && (e.mime == "image/png" || e.mime == "image/jpeg") || video) {
+    let own = matches!(e.mime, "image/png" | "image/jpeg" | "image/webp" | "image/gif");
+    // эти картинки сами не читаем: их, как и видео, рисует ffmpegthumbnailer
+    let other = matches!(e.mime, "image/avif" | "image/jxl" | "image/heif" | "image/bmp" | "image/tiff");
+    let video = k == Kind::Video || other;
+    if !own && !video {
         return None;
     }
-    if !video && e.size > fm.cfg.thumb_max_mb as u64 * 1024 * 1024 {
+    if (own || other) && e.size > fm.cfg.thumb_max_mb as u64 * 1024 * 1024 {
         return None;
     }
     match fm.thumbs.get(&(e.path.clone(), size)) {
