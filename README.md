@@ -19,7 +19,8 @@ one binary of a few megabytes, about ten megabytes of memory, open in a blink. P
   FTP, WebDAV, NFS) in the sidebar; «connect to a server» remembers the address, never the password.
 - The file dialog of browsers, Telegram and every GTK or Qt app through `xdg-desktop-portal`, and
   «show in folder» (`org.freedesktop.FileManager1`).
-- Shortcuts by key position: Ctrl+C works in any keyboard layout.
+- Shortcuts follow the letters of Latin layouts (AZERTY, QWERTZ, Dvorak); in the others they go by
+  key position, so Ctrl+C works everywhere.
 
 ## Install
 
