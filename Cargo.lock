@@ -1472,8 +1472,8 @@ dependencies = [
 
 [[package]]
 name = "yami-px"
-version = "3.0.2"
-source = "git+https://github.com/Trendorin/yami?tag=px-v3.0.2#f4059d40f7be9f4c16156a1d4519db36a691730f"
+version = "3.0.3"
+source = "git+https://github.com/Trendorin/yami?tag=px-v3.0.3#5560b65cf00f70804afd56e5836e19dc7099b8bb"
 dependencies = [
  "ab_glyph",
  "flate2",
